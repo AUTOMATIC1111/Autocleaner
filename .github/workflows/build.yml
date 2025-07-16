@@ -1,0 +1,93 @@
+name: Build & Commit RimWorld DLL
+
+################################################################################
+# Adjust only if you move folders
+################################################################################
+env:
+  MOD_SRC_PATH: Source  # .csproj lives here
+  DLL_DEST_PATH: 1.6/Assemblies       # final DLL location (repo-root/1.6/Assemblies)
+
+################################################################################
+# Build only on changes to source code files (excluding tags)
+################################################################################
+on:
+  push:
+    paths:
+      - 'Source/**/*.cs'
+      - 'Source/**/*.csproj'
+      - 'Source/**/*.xml'
+    tags-ignore:
+      - 'v*.*.*'
+  pull_request:
+    paths:
+      - 'Source/**/*.cs'
+      - 'Source/**/*.csproj'
+      - 'Source/**/*.xml'
+
+################################################################################
+# Job: compile → copy DLL → commit & push
+# Entire job is skipped if the pusher is github-actions[bot]
+################################################################################
+jobs:
+  build:
+    if: github.actor != 'github-actions[bot]'
+    runs-on: windows-latest
+
+    steps:
+    # 1️⃣ Check out code so we can commit later
+    - name: Check out repository
+      uses: actions/checkout@v4
+      with:
+        persist-credentials: true        # we'll push back with GITHUB_TOKEN
+
+    # 2️⃣ Install .NET SDK 8 (includes .NET Framework ref-packs)
+    - name: Set up .NET SDK
+      uses: actions/setup-dotnet@v4
+      with:
+        dotnet-version: '8.0.x'
+
+    # 3️⃣ Restore NuGet packages
+    - name: Restore packages
+      run: dotnet restore "${{ env.MOD_SRC_PATH }}"
+
+    # 4️⃣ Build in Release mode
+    - name: Build (Release)
+      run: dotnet build "${{ env.MOD_SRC_PATH }}" --configuration Release --no-restore
+
+    # 5️⃣ Copy ONLY mod DLLs to 1.6/Assemblies
+    - name: Copy mod DLLs to 1.6/Assemblies
+      shell: pwsh
+      run: |
+        $dest = Join-Path $env:GITHUB_WORKSPACE '${{ env.DLL_DEST_PATH }}'
+        New-Item -ItemType Directory -Force -Path $dest | Out-Null
+
+        $modDlls = @('Autocleaner.dll', '0Harmony.dll')
+        foreach ($dll in $modDlls) {
+          $src = Join-Path '${{ env.MOD_SRC_PATH }}' $dll
+          if (Test-Path $src) {
+            Copy-Item $src -Destination $dest -Force
+            Write-Host "Copied $dll to $dest"
+          } else {
+            Write-Host "$dll not found in build output, skipping."
+          }
+        }
+
+    # 6️⃣ Commit & push the DLL(s) back to the current branch
+    - name: Commit built DLLs
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      run: |
+        git config user.name  "github-actions[bot]"
+        git config user.email "github-actions[bot]@users.noreply.github.com"
+
+        git add ${{ env.DLL_DEST_PATH }}/*.dll
+
+        # commit only if there are changes
+        if ! git diff --cached --quiet; then
+          git commit -m "CI: update built DLL from $GITHUB_SHA"
+          git push origin HEAD:${GITHUB_REF#refs/heads/}
+          echo "DLL committed & pushed."
+        else
+          echo "No DLL changes to commit."
+        fi
