@@ -21,7 +21,7 @@ namespace Autocleaner
 
         protected override IEnumerable<Toil> MakeNewToils()
         {
-            if (cleaner == null || def == null || Map == null || Map.powerNetManager == null)
+            if (cleaner == null || def == null)
             {
                 EndJobWith(JobCondition.Incompletable);
                 yield break;
